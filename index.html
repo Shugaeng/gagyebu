@@ -1065,7 +1065,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.6'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.7'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -1186,6 +1186,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
 
     function applyCloudData(data) {
         applyingRemoteUpdate = true;
+        try {
         transactions = Array.isArray(data.transactions) ? data.transactions : [];
         assets = Array.isArray(data.assets) ? data.assets : [];
         stocks = Array.isArray(data.stocks) ? data.stocks : [];
@@ -1221,12 +1222,17 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         runStockRollover();
         render();
         safeCreateIcons();
-        applyingRemoteUpdate = false;
+        } finally {
+            applyingRemoteUpdate = false;
+        }
     }
 
-    function connectToCode(code) {
+    let cloudInitialLoaded = false;
+
+    function connectToCode(code, isNewCode = false) {
         if (syncUnsubscribe) { syncUnsubscribe(); syncUnsubscribe = null; }
         syncCode = code;
+        cloudInitialLoaded = false;
         localStorage.setItem(SYNC_CODE_KEY, code);
         if (!firebaseReady || !db) { updateSyncBadge('local'); hideGlobalLoader(); return; }
         updateSyncBadge('connecting');
@@ -1238,21 +1244,33 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
                 updateSyncBadge(fromCache ? 'offline' : 'online');
                 var data = snap.data();
                 if (data) {
+                    cloudInitialLoaded = true;
                     applyCloudData(data);
-                } else if (firstSnapshot) {
-                    // 새 코드: 이 기기의 데모 데이터를 클라우드에 최초 저장
+                } else if (fromCache) {
+                    // 오프라인/느린 네트워크의 빈 캐시 스냅샷으로는 절대 클라우드를 덮어쓰지 않음
+                    return;
+                } else if (firstSnapshot && isNewCode) {
+                    // 사용자가 명시적으로 '새로 시작'을 선택한 경우에만 초기 데이터 생성 및 저장 허용
+                    cloudInitialLoaded = true;
                     loadDummyData();
                     renderSafetyBackupInfo();
+                } else if (firstSnapshot) {
+                    // 기존 코드인데 서버에 문서가 없을 때는 데모 데이터로 덮어쓰지 않고 경고 표시
+                    showAppToast('이 동기화 코드의 클라우드 데이터가 없어요. 코드를 다시 확인해주세요.');
                 }
             } catch (err) {
                 console.error('스냅샷 반영 오류', err);
+                showAppToast('데이터 반영 중 오류가 발생했어요. 새로고침 후 다시 확인해주세요.');
             } finally {
-                firstSnapshot = false;
+                if (!( !snap.data() && snap.metadata.fromCache )) {
+                    firstSnapshot = false;
+                }
                 hideGlobalLoader();
             }
         }, function (err) {
             console.error('동기화 오류', err);
             updateSyncBadge('offline');
+            showAppToast('클라우드 연결이 불안정해요. 잠시 후 다시 시도해주세요.');
             hideGlobalLoader();
         });
         window.addEventListener('online', function () { updateSyncBadge('online'); });
@@ -1260,7 +1278,8 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     }
 
     async function pushToCloud() {
-        if (!firebaseReady || !db || !syncCode) return;
+        // 클라우드 최초 로드 성공 전에는 빈 기본 데이터로 Firestore를 덮어쓰지 않도록 차단
+        if (!firebaseReady || !db || !syncCode || !cloudInitialLoaded) return;
         const docRef = db.collection('couples_budgets').doc(syncCode);
         const payload = {
             transactions, assets, stocks, stockItems, stockAccounts, stockAccountAssetType,
@@ -2411,7 +2430,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             }
             closeSyncModal();
             updateSyncBadge('connecting');
-            connectToCode(code);
+            connectToCode(code, usingNew);
         });
     }
 
@@ -5295,6 +5314,9 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             init();
         } catch (err) {
             console.error('앱 초기화 오류', err);
+            if (typeof showAppToast === 'function') {
+                showAppToast('초기화 중 오류가 발생했어요. 새로고침 후 다시 열어주세요.');
+            }
             hideGlobalLoader();
         }
     }
