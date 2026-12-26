@@ -855,7 +855,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
 <!-- 커스텀 확인 모달 (일부 웹뷰 환경에서 브라우저 기본 confirm()이 막히는 문제를 피하기 위해 직접 구현) -->
 <div id="app-confirm-overlay" class="hidden fixed inset-0 bg-black/40 z-[60] flex items-center justify-center px-6">
     <div class="bg-white rounded-2xl p-5 max-w-xs w-full shadow-xl">
-        <p id="app-confirm-message" class="text-sm text-slate-700 leading-relaxed mb-4"></p>
+        <p id="app-confirm-message" class="text-sm text-slate-700 leading-relaxed whitespace-pre-line mb-4"></p>
         <div class="flex gap-2">
             <button id="app-confirm-cancel" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold py-2.5 rounded-xl transition">취소</button>
             <button id="app-confirm-ok" class="flex-1 bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold py-2.5 rounded-xl transition">삭제</button>
@@ -996,7 +996,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.2'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.3'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -1182,15 +1182,30 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
 
     async function pushToCloud() {
         if (!firebaseReady || !db || !syncCode) return;
+        const docRef = db.collection('couples_budgets').doc(syncCode);
+        const payload = {
+            transactions, assets, stocks, stockItems, stockAccounts, stockAccountAssetType,
+            expenseCategories, incomeCategories,
+            targetGoalAmount, targetGoalDate, currentUser, stockRolloverProcessedMonths,
+            stockItemCodes, stockAlertConfig,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
         try {
-            await db.collection('couples_budgets').doc(syncCode).set({
-                transactions, assets, stocks, stockItems, stockAccounts, stockAccountAssetType,
-                expenseCategories, incomeCategories,
-                targetGoalAmount, targetGoalDate, currentUser, stockRolloverProcessedMonths,
-                stockItemCodes, stockAlertConfig,
-                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true });
+            // set(..., { merge: true })는 중첩 맵(expenseCategories 등)을 깊은 병합하므로
+            // 삭제·이름변경된 이전 키가 Firestore에 남아 복제된다.
+            // update(payload)는 각 최상위 필드 전체를 교체하므로 키 삭제·이름변경 및
+            // 슬래시(/), 점(.)이 포함된 카테고리명(예: 주거/통신, 교통/차량)도 안전하게 반영된다.
+            await docRef.update(payload);
         } catch (e) {
+            if (e && e.code === 'not-found') {
+                try {
+                    await docRef.set(payload);
+                    return;
+                } catch (createErr) {
+                    console.warn('클라우드 문서 생성 실패:', createErr.message);
+                    return;
+                }
+            }
             console.warn('클라우드 저장 대기 중(오프라인일 수 있음):', e.message);
         }
     }
@@ -2609,45 +2624,59 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             return false;
         }
 
-        const updatedCategories = {};
-        Object.keys(expenseCategories).forEach(key => {
-            if (key === oldName) {
-                updatedCategories[newName] = expenseCategories[key];
-            } else {
-                updatedCategories[key] = expenseCategories[key];
-            }
-        });
-        expenseCategories = updatedCategories;
+        showAppConfirm(
+            `'${oldName}' 카테고리를 '${newName}'(으)로 변경할까요?\n기존 지출 내역도 함께 바뀝니다.`,
+            () => {
+                const updatedCategories = {};
+                Object.keys(expenseCategories).forEach(key => {
+                    if (key === oldName) {
+                        updatedCategories[newName] = expenseCategories[key];
+                    } else {
+                        updatedCategories[key] = expenseCategories[key];
+                    }
+                });
+                expenseCategories = updatedCategories;
 
-        let updatedTxCount = 0;
-        transactions.forEach(t => {
-            if (t && t.type === 'expense' && t.category === oldName) {
-                t.category = newName;
-                updatedTxCount += 1;
-            }
-        });
+                let updatedTxCount = 0;
+                transactions.forEach(t => {
+                    if (t && t.type === 'expense' && t.category === oldName) {
+                        t.category = newName;
+                        updatedTxCount += 1;
+                    }
+                });
 
-        if (categoryDetailFilter === oldName) {
-            categoryDetailFilter = newName;
-        }
+                if (categoryDetailFilter === oldName) {
+                    categoryDetailFilter = newName;
+                }
 
-        editingExpenseCategory = null;
-        updateCategoryOptions();
-        renderCategorySettings();
-        saveAll();
-        render();
-        showAppToast(updatedTxCount > 0
-            ? `카테고리 이름을 변경했어요 (거래 ${updatedTxCount}건 반영).`
-            : '카테고리 이름을 변경했어요.');
+                editingExpenseCategory = null;
+                updateCategoryOptions();
+                renderCategorySettings();
+                saveAll();
+                render();
+                showAppToast(updatedTxCount > 0
+                    ? `카테고리 이름을 변경했어요 (거래 ${updatedTxCount}건 반영).`
+                    : '카테고리 이름을 변경했어요.');
+            },
+            '변경'
+        );
         return true;
     }
 
     function removeExpenseCategory(cat) {
-        if (editingExpenseCategory === cat) editingExpenseCategory = null;
-        delete expenseCategories[cat];
-        updateCategoryOptions();
-        renderCategorySettings();
-        saveAll();
+        showAppConfirm(
+            `'${cat}' 카테고리를 삭제할까요?`,
+            () => {
+                if (editingExpenseCategory === cat) editingExpenseCategory = null;
+                delete expenseCategories[cat];
+                updateCategoryOptions();
+                renderCategorySettings();
+                saveAll();
+                render();
+                showAppToast(`'${cat}' 카테고리를 삭제했어요.`);
+            },
+            '삭제'
+        );
     }
 
     function addExpenseSubCategory(cat, sub) {
