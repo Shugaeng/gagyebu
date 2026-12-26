@@ -1087,7 +1087,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.8'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.9'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -1269,6 +1269,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
                     cloudInitialLoaded = true;
                     applyCloudData(data);
                     maybeAutoBackupToDrive();
+                    maybeAutoRefreshLivePrices();
                 } else if (fromCache) {
                     // 오프라인/느린 네트워크의 빈 캐시 스냅샷으로는 절대 클라우드를 덮어쓰지 않음
                     return;
@@ -2111,15 +2112,45 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         return updatedHoldings;
     }
 
-    async function refreshLivePrices() {
+    const LIVE_AUTO_REFRESH_LAST_AT_KEY = 'cb_live_auto_refresh_last_at';
+    const LIVE_AUTO_REFRESH_COOLDOWN_MS = 5 * 60 * 1000; // 5분 쿨다운
+    let autoLivePriceAttemptedThisSession = false;
+
+    function maybeAutoRefreshLivePrices() {
+        try {
+            if (autoLivePriceAttemptedThisSession) return;
+            if (!cloudInitialLoaded) return;
+            const url = String(liveApiConfig.url || '').trim();
+            if (!url) return;
+            const codes = Array.from(new Set(
+                stockItems.map(item => String(stockItemCodes[item] || '').trim()).filter(Boolean)
+            ));
+            if (codes.length === 0) return;
+
+            const now = Date.now();
+            const lastAt = parseInt(localStorage.getItem(LIVE_AUTO_REFRESH_LAST_AT_KEY) || '0', 10) || 0;
+            if (lastAt > 0 && (now - lastAt) < LIVE_AUTO_REFRESH_COOLDOWN_MS) {
+                autoLivePriceAttemptedThisSession = true;
+                return;
+            }
+            autoLivePriceAttemptedThisSession = true;
+            try { localStorage.setItem(LIVE_AUTO_REFRESH_LAST_AT_KEY, String(now)); } catch (e) { /* 무시 */ }
+            refreshLivePrices({ isAuto: true });
+        } catch (err) {
+            console.warn('자동 시세 갱신 실행 중 오류:', err);
+        }
+    }
+
+    async function refreshLivePrices(options) {
+        const isAuto = !!(options && options.isAuto);
         const url = String(liveApiConfig.url || '').trim();
         if (!url) {
-            showAppToast('설정에서 Apps Script 웹 앱 URL(/exec)을 먼저 저장해주세요.');
+            if (!isAuto) showAppToast('설정에서 Apps Script 웹 앱 URL(/exec)을 먼저 저장해주세요.');
             return;
         }
         if (isRefreshingLivePrices) return;
         isRefreshingLivePrices = true;
-        const btn = document.getElementById('live-price-refresh-btn');
+        const btn = !isAuto ? document.getElementById('live-price-refresh-btn') : null;
         const prevText = btn ? btn.textContent : '';
         if (btn) { btn.disabled = true; btn.textContent = '조회 중...'; }
 
@@ -2160,14 +2191,20 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             saveAll();
             renderLivePriceSettings();
             render();
-            showAppToast(`시세 갱신 완료 (${items.length}종목 조회 · 자산 ${updatedHoldings}건 반영)`);
+            if (!isAuto) {
+                showAppToast(`시세 갱신 완료 (${items.length}종목 조회 · 자산 ${updatedHoldings}건 반영)`);
+            } else {
+                console.info(`자동 시세 갱신 완료 (${items.length}종목 조회 · 자산 ${updatedHoldings}건 반영)`);
+            }
         } catch (err) {
             console.warn('실시간 시세 갱신 실패:', err);
-            const msg = String(err && err.message ? err.message : err);
-            if (msg.indexOf('Failed to fetch') !== -1 || msg.indexOf('NetworkError') !== -1) {
-                showAppToast('연동 실패(CORS/네트워크): 웹 앱 배포 권한을 "모든 사용자"로 설정하고 /exec URL을 확인해주세요.');
-            } else {
-                showAppToast('시세 갱신 실패: ' + msg);
+            if (!isAuto) {
+                const msg = String(err && err.message ? err.message : err);
+                if (msg.indexOf('Failed to fetch') !== -1 || msg.indexOf('NetworkError') !== -1) {
+                    showAppToast('연동 실패(CORS/네트워크): 웹 앱 배포 권한을 "모든 사용자"로 설정하고 /exec URL을 확인해주세요.');
+                } else {
+                    showAppToast('시세 갱신 실패: ' + msg);
+                }
             }
         } finally {
             isRefreshingLivePrices = false;
@@ -2420,7 +2457,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             });
         }
         const refreshBtn = document.getElementById('live-price-refresh-btn');
-        if (refreshBtn) refreshBtn.addEventListener('click', refreshLivePrices);
+        if (refreshBtn) refreshBtn.addEventListener('click', () => refreshLivePrices({ isAuto: false }));
 
         const saveCodesBtn = document.getElementById('live-codes-save-btn');
         if (saveCodesBtn) {
