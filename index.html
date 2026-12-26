@@ -996,7 +996,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.1'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.2'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -1031,6 +1031,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     let editingTransactionId = null;
     let activeFilter = 'category';
     let categoryDetailFilter = null; // 카테고리별 보기에서 특정 카테고리를 클릭해 상세 내역만 볼 때 그 카테고리명
+    let editingExpenseCategory = null; // 설정 탭에서 인라인 수정 중인 지출 카테고리명
     const PAGE_SIZE = 20;
     const STOCK_MONTH_PAGE_SIZE = 3;
     const STOCK_YEAR_PAGE_SIZE = 3;
@@ -2473,29 +2474,86 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     }
 
     // ---------- 카테고리 관리 (설정 탭) ----------
+    function escapeCategoryHtml(str) {
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     function renderCategorySettings() {
         const expenseContainer = document.getElementById('expense-categories-container');
         if (expenseContainer) {
             expenseContainer.innerHTML = Object.keys(expenseCategories).map(cat => {
+                const safeCat = escapeCategoryHtml(cat);
                 const subs = expenseCategories[cat] || [];
-                const subChips = subs.map(sub => `
+                const isEditing = editingExpenseCategory === cat;
+                const subChips = subs.map(sub => {
+                    const safeSub = escapeCategoryHtml(sub);
+                    return `
                     <span class="flex items-center gap-1 bg-white text-slate-600 text-[11px] px-2 py-0.5 rounded-full font-medium border border-slate-200">
-                        <span>${sub}</span><button type="button" data-remove-sub-category="${cat}|||${sub}" class="text-slate-300 hover:text-rose-500 ml-0.5">×</button>
-                    </span>`).join('');
+                        <span>${safeSub}</span><button type="button" data-remove-sub-category="${safeCat}|||${safeSub}" class="text-slate-300 hover:text-rose-500 ml-0.5">×</button>
+                    </span>`;
+                }).join('');
+                const headerHtml = isEditing
+                    ? `<form data-rename-expense-category-form="${safeCat}" class="flex items-center gap-1.5 mb-2">
+                            <input type="text" value="${safeCat}" maxlength="30" placeholder="카테고리 이름" class="flex-1 min-w-0 bg-white border border-rose-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 h-[30px] focus:outline-none focus:ring-2 focus:ring-rose-500">
+                            <button type="submit" class="bg-rose-500 hover:bg-rose-600 text-white text-[11px] font-medium px-2.5 rounded-lg h-[30px] shrink-0 transition">저장</button>
+                            <button type="button" data-cancel-edit-expense-category class="bg-slate-200 hover:bg-slate-300 text-slate-600 text-[11px] font-medium px-2 rounded-lg h-[30px] shrink-0 transition">취소</button>
+                       </form>`
+                    : `<div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-bold text-slate-800 truncate">${safeCat}</span>
+                            <div class="flex items-center gap-0.5 shrink-0">
+                                <button type="button" data-edit-expense-category="${safeCat}" aria-label="카테고리 이름 수정" title="이름 수정" class="text-slate-300 hover:text-slate-600 transition p-1">${PENCIL_SVG}</button>
+                                <button type="button" data-remove-expense-category="${safeCat}" aria-label="카테고리 삭제" title="삭제" class="text-slate-300 hover:text-rose-500 transition p-1">${TRASH_SVG}</button>
+                            </div>
+                       </div>`;
                 return `
                     <div class="bg-slate-50/60 rounded-xl p-3 border border-slate-100">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-xs font-bold text-slate-800">${cat}</span>
-                            <button type="button" data-remove-expense-category="${cat}" class="text-slate-300 hover:text-rose-500 transition p-1">${TRASH_SVG}</button>
-                        </div>
+                        ${headerHtml}
                         <div class="flex flex-wrap gap-1.5 mb-2">${subChips || '<span class="text-[10px] text-slate-400">보조 카테고리 없음</span>'}</div>
-                        <form data-add-sub-category-form="${cat}" class="flex gap-1.5">
+                        <form data-add-sub-category-form="${safeCat}" class="flex gap-1.5">
                             <input type="text" placeholder="보조 카테고리 추가" class="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] h-[30px] focus:outline-none focus:ring-2 focus:ring-rose-500">
                             <button type="submit" class="bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-medium px-3 rounded-lg h-[30px] transition">추가</button>
                         </form>
                     </div>`;
             }).join('') || '<div class="text-[11px] text-slate-400 text-center py-4">지출 카테고리가 없어요.</div>';
 
+            expenseContainer.querySelectorAll('[data-edit-expense-category]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    editingExpenseCategory = btn.dataset.editExpenseCategory;
+                    renderCategorySettings();
+                    const activeInput = expenseContainer.querySelector('[data-rename-expense-category-form] input');
+                    if (activeInput) {
+                        activeInput.focus();
+                        activeInput.select();
+                    }
+                });
+            });
+            expenseContainer.querySelectorAll('[data-cancel-edit-expense-category]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    editingExpenseCategory = null;
+                    renderCategorySettings();
+                });
+            });
+            expenseContainer.querySelectorAll('[data-rename-expense-category-form]').forEach(form => {
+                const input = form.querySelector('input');
+                if (input) {
+                    input.addEventListener('keydown', (e) => {
+                        if (e.key === 'Escape') {
+                            editingExpenseCategory = null;
+                            renderCategorySettings();
+                        }
+                    });
+                }
+                form.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    const oldName = form.dataset.renameExpenseCategoryForm;
+                    renameExpenseCategory(oldName, input ? input.value : '');
+                });
+            });
             expenseContainer.querySelectorAll('[data-remove-expense-category]').forEach(btn => {
                 btn.addEventListener('click', () => removeExpenseCategory(btn.dataset.removeExpenseCategory));
             });
@@ -2535,7 +2593,57 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         saveAll();
     }
 
+    function renameExpenseCategory(oldName, rawNewName) {
+        const newName = String(rawNewName || '').trim();
+        if (!newName) {
+            showAppToast('카테고리 이름을 입력해주세요.');
+            return false;
+        }
+        if (newName === oldName) {
+            editingExpenseCategory = null;
+            renderCategorySettings();
+            return true;
+        }
+        if (Object.prototype.hasOwnProperty.call(expenseCategories, newName)) {
+            showAppToast('이미 같은 이름의 카테고리가 있어요.');
+            return false;
+        }
+
+        const updatedCategories = {};
+        Object.keys(expenseCategories).forEach(key => {
+            if (key === oldName) {
+                updatedCategories[newName] = expenseCategories[key];
+            } else {
+                updatedCategories[key] = expenseCategories[key];
+            }
+        });
+        expenseCategories = updatedCategories;
+
+        let updatedTxCount = 0;
+        transactions.forEach(t => {
+            if (t && t.type === 'expense' && t.category === oldName) {
+                t.category = newName;
+                updatedTxCount += 1;
+            }
+        });
+
+        if (categoryDetailFilter === oldName) {
+            categoryDetailFilter = newName;
+        }
+
+        editingExpenseCategory = null;
+        updateCategoryOptions();
+        renderCategorySettings();
+        saveAll();
+        render();
+        showAppToast(updatedTxCount > 0
+            ? `카테고리 이름을 변경했어요 (거래 ${updatedTxCount}건 반영).`
+            : '카테고리 이름을 변경했어요.');
+        return true;
+    }
+
     function removeExpenseCategory(cat) {
+        if (editingExpenseCategory === cat) editingExpenseCategory = null;
         delete expenseCategories[cat];
         updateCategoryOptions();
         renderCategorySettings();
