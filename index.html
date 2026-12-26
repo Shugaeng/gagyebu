@@ -1065,7 +1065,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.5'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.6'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -1095,7 +1095,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     let txAnnualChartInstance = null;
     let annualCategoryDetailFilter = null;
     let annualCategoryMonthFilter = null;
-    let annualCategoryPageSize = PAGE_SIZE;
+    let annualCategoryPageSize = 20;
     let trendsYear = new Date().getFullYear();
     let stockGroupMode = 'monthly';
     let stockAccountFilter = 'all';
@@ -1233,18 +1233,23 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         var docRef = db.collection('couples_budgets').doc(code);
         var firstSnapshot = true;
         syncUnsubscribe = docRef.onSnapshot(function (snap) {
-            var fromCache = snap.metadata.fromCache;
-            updateSyncBadge(fromCache ? 'offline' : 'online');
-            var data = snap.data();
-            if (data) {
-                applyCloudData(data);
-            } else if (firstSnapshot) {
-                // 새 코드: 이 기기의 데모 데이터를 클라우드에 최초 저장
-                loadDummyData();
-                renderSafetyBackupInfo();
+            try {
+                var fromCache = snap.metadata.fromCache;
+                updateSyncBadge(fromCache ? 'offline' : 'online');
+                var data = snap.data();
+                if (data) {
+                    applyCloudData(data);
+                } else if (firstSnapshot) {
+                    // 새 코드: 이 기기의 데모 데이터를 클라우드에 최초 저장
+                    loadDummyData();
+                    renderSafetyBackupInfo();
+                }
+            } catch (err) {
+                console.error('스냅샷 반영 오류', err);
+            } finally {
+                firstSnapshot = false;
+                hideGlobalLoader();
             }
-            firstSnapshot = false;
-            hideGlobalLoader();
         }, function (err) {
             console.error('동기화 오류', err);
             updateSyncBadge('offline');
@@ -5285,10 +5290,18 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         renderStockWeightChart();
     }
 
+    function safeInit() {
+        try {
+            init();
+        } catch (err) {
+            console.error('앱 초기화 오류', err);
+            hideGlobalLoader();
+        }
+    }
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
+        document.addEventListener('DOMContentLoaded', safeInit);
     } else {
-        init();
+        safeInit();
     }
 })();
 </script>
