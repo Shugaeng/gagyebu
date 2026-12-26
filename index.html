@@ -814,6 +814,28 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
                     <button type="button" id="live-alert-save-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium py-2 rounded-xl transition">알림 기준 저장</button>
                     <p class="text-[10px] text-slate-400 leading-relaxed">💡 저장 시 이 기기/클라우드에 기록되고, 웹 앱 URL이 연결되어 있으면 Apps Script의 텔레그램 알림 기준에도 즉시 반영돼요.</p>
                 </div>
+
+                <div class="space-y-2.5 pt-3 border-t border-slate-100">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <div class="text-[11px] font-semibold text-slate-600">구글 드라이브 자동 백업</div>
+                            <div class="text-[10px] text-slate-400">하루 1회 자동 저장 · 최근 30일치 유지</div>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                            <input type="checkbox" id="drive-backup-enabled-toggle" class="sr-only peer" checked>
+                            <div class="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:bg-emerald-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+                        </label>
+                    </div>
+                    <div class="bg-slate-50 rounded-xl px-3 py-2 text-[11px] text-slate-500 space-y-0.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span>마지막 백업</span>
+                            <strong id="drive-backup-last-at" class="text-slate-700">-</strong>
+                        </div>
+                        <div id="drive-backup-status-msg" class="text-[10px] text-slate-400"></div>
+                    </div>
+                    <button type="button" id="drive-backup-now-btn" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium py-2 rounded-xl transition">지금 드라이브 백업</button>
+                    <p class="text-[10px] text-slate-400 leading-relaxed">위 Apps Script 웹 앱 URL을 사용해 드라이브 <strong>슈갱_가계부_자동백업</strong> 폴더에 JSON 파일로 저장됩니다. 내려받은 파일은 그대로 'JSON 백업 가져오기'로 복원할 수 있어요.</p>
+                </div>
             </div>
         </div>
 
@@ -1065,7 +1087,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.7'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.8'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -1246,6 +1268,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
                 if (data) {
                     cloudInitialLoaded = true;
                     applyCloudData(data);
+                    maybeAutoBackupToDrive();
                 } else if (fromCache) {
                     // 오프라인/느린 네트워크의 빈 캐시 스냅샷으로는 절대 클라우드를 덮어쓰지 않음
                     return;
@@ -1509,8 +1532,26 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         }
     }
 
+    function buildBackupPayload() {
+        return {
+            transactions,
+            assets,
+            stocks,
+            stockItems,
+            stockAccounts,
+            stockAccountAssetType,
+            expenseCategories,
+            incomeCategories,
+            targetGoalAmount,
+            targetGoalDate,
+            currentUser,
+            stockRolloverProcessedMonths,
+            exportedAt: new Date().toISOString()
+        };
+    }
+
     function exportBackup() {
-        const payload = { transactions, assets, stocks, stockItems, stockAccounts, stockAccountAssetType, expenseCategories, incomeCategories, targetGoalAmount, targetGoalDate, currentUser, stockRolloverProcessedMonths, exportedAt: new Date().toISOString() };
+        const payload = buildBackupPayload();
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -2202,6 +2243,163 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         }
     }
 
+    // ---------- 구글 드라이브 자동 백업 (Code.gs backupToDrive 연동) ----------
+    const DRIVE_BACKUP_ENABLED_KEY = 'cb_drive_backup_enabled';
+    const DRIVE_BACKUP_LAST_DATE_KEY = 'cb_drive_backup_last_date';
+    const DRIVE_BACKUP_LAST_AT_KEY = 'cb_drive_backup_last_at';
+    const DRIVE_BACKUP_LAST_FILE_KEY = 'cb_drive_backup_last_file';
+    let driveBackupInFlight = false;
+
+    function getLocalDateKeyKst() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+
+    function isDriveBackupEnabled() {
+        try {
+            const raw = localStorage.getItem(DRIVE_BACKUP_ENABLED_KEY);
+            return raw === null ? true : raw === '1'; // 기본 ON
+        } catch (e) {
+            return true;
+        }
+    }
+
+    function renderDriveBackupSettings(statusText) {
+        const toggle = document.getElementById('drive-backup-enabled-toggle');
+        const lastAtEl = document.getElementById('drive-backup-last-at');
+        const statusEl = document.getElementById('drive-backup-status-msg');
+        if (toggle) toggle.checked = isDriveBackupEnabled();
+        if (lastAtEl) {
+            const lastAt = localStorage.getItem(DRIVE_BACKUP_LAST_AT_KEY) || '';
+            lastAtEl.textContent = lastAt || '-';
+        }
+        if (statusEl) {
+            if (typeof statusText === 'string') {
+                statusEl.textContent = statusText;
+            } else {
+                const lastFile = localStorage.getItem(DRIVE_BACKUP_LAST_FILE_KEY) || '';
+                if (!liveApiConfig || !liveApiConfig.url) {
+                    statusEl.textContent = '웹 앱 URL을 저장하면 자동 백업이 활성화돼요.';
+                } else if (!isDriveBackupEnabled()) {
+                    statusEl.textContent = '자동 백업이 꺼져 있어요.';
+                } else if (lastFile) {
+                    statusEl.textContent = `최근 파일: ${lastFile}`;
+                } else {
+                    statusEl.textContent = '아직 드라이브 백업 기록이 없어요.';
+                }
+            }
+        }
+    }
+
+    async function backupToDrive(isManual = false) {
+        if (driveBackupInFlight) return false;
+        const url = liveApiConfig && liveApiConfig.url ? String(liveApiConfig.url).trim() : '';
+        if (!url) {
+            if (isManual) showAppToast('먼저 Apps Script 웹 앱 URL을 저장해주세요.');
+            renderDriveBackupSettings('웹 앱 URL이 설정되지 않았어요.');
+            return false;
+        }
+
+        const hasData = (Array.isArray(transactions) && transactions.length > 0)
+            || (Array.isArray(assets) && assets.length > 0)
+            || (Array.isArray(stocks) && stocks.length > 0);
+        if (!hasData) {
+            if (isManual) showAppToast('백업할 데이터가 없어 전송하지 않았어요.');
+            renderDriveBackupSettings('빈 데이터는 백업하지 않아요.');
+            return false;
+        }
+
+        if (!isManual) {
+            if (!isDriveBackupEnabled()) return false;
+            if (!cloudInitialLoaded) return false;
+            const todayKey = getLocalDateKeyKst();
+            if (localStorage.getItem(DRIVE_BACKUP_LAST_DATE_KEY) === todayKey) return false;
+        }
+
+        driveBackupInFlight = true;
+        const btn = document.getElementById('drive-backup-now-btn');
+        if (btn && isManual) {
+            btn.disabled = true;
+            btn.textContent = '백업 전송 중...';
+        }
+        renderDriveBackupSettings('구글 드라이브에 백업하는 중...');
+
+        try {
+            const reqBody = {
+                action: 'backupToDrive',
+                data: buildBackupPayload()
+            };
+            if (liveApiConfig.apiKey) reqBody.apiKey = liveApiConfig.apiKey;
+
+            const resp = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(reqBody)
+            });
+            const json = await resp.json();
+            if (!json || !json.ok) {
+                const errMsg = (json && json.error) ? json.error : 'BACKUP_FAILED';
+                renderDriveBackupSettings(`백업 실패 (${errMsg})`);
+                if (isManual) showAppToast(`드라이브 백업 실패: ${errMsg}`);
+                return false;
+            }
+
+            const todayKey = getLocalDateKeyKst();
+            const savedAt = json.savedAt || new Date().toLocaleString('ko-KR');
+            const fileName = json.fileName || `슈갱_가계부_백업_${todayKey}.json`;
+            try {
+                localStorage.setItem(DRIVE_BACKUP_LAST_DATE_KEY, todayKey);
+                localStorage.setItem(DRIVE_BACKUP_LAST_AT_KEY, savedAt);
+                localStorage.setItem(DRIVE_BACKUP_LAST_FILE_KEY, fileName);
+            } catch (err) { /* 무시 */ }
+
+            renderDriveBackupSettings(`최근 파일: ${fileName} (보관 ${json.count || 1}개)`);
+            if (isManual) showAppToast(`드라이브 백업 완료! (${fileName})`);
+            return true;
+        } catch (err) {
+            console.warn('구글 드라이브 자동 백업 오류:', err && err.message ? err.message : err);
+            renderDriveBackupSettings('드라이브 백업 연결에 실패했어요. (네트워크/배포 확인)');
+            if (isManual) showAppToast('드라이브 백업 실패: 네트워크 또는 웹 앱 배포 상태를 확인해주세요.');
+            return false;
+        } finally {
+            driveBackupInFlight = false;
+            if (btn && isManual) {
+                btn.disabled = false;
+                btn.textContent = '지금 드라이브 백업';
+            }
+        }
+    }
+
+    function maybeAutoBackupToDrive() {
+        try {
+            backupToDrive(false);
+        } catch (e) {
+            console.warn('자동 백업 스케줄 오류:', e);
+        }
+    }
+
+    function setupDriveBackupEventListeners() {
+        const toggle = document.getElementById('drive-backup-enabled-toggle');
+        if (toggle) {
+            toggle.checked = isDriveBackupEnabled();
+            toggle.addEventListener('change', () => {
+                try {
+                    localStorage.setItem(DRIVE_BACKUP_ENABLED_KEY, toggle.checked ? '1' : '0');
+                } catch (e) { /* 무시 */ }
+                renderDriveBackupSettings();
+                if (toggle.checked) maybeAutoBackupToDrive();
+            });
+        }
+        const nowBtn = document.getElementById('drive-backup-now-btn');
+        if (nowBtn) {
+            nowBtn.addEventListener('click', () => backupToDrive(true));
+        }
+        renderDriveBackupSettings();
+    }
+
     function setupLivePriceEventListeners() {
         const toggle = document.getElementById('live-price-mgmt-toggle');
         if (toggle) {
@@ -2359,6 +2557,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         loadTargetRatios();
         loadLiveLocalState();
         setupLivePriceEventListeners();
+        setupDriveBackupEventListeners();
 
         document.getElementById('setting-goal-amount').value = targetGoalAmount;
         document.getElementById('setting-goal-date').value = targetGoalDate;
