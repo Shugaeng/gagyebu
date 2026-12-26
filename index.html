@@ -1065,7 +1065,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.4'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.5'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -1093,6 +1093,9 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     let chartPeriodMode = 'monthly';
     let txPeriodMode = 'monthly';
     let txAnnualChartInstance = null;
+    let annualCategoryDetailFilter = null;
+    let annualCategoryMonthFilter = null;
+    let annualCategoryPageSize = PAGE_SIZE;
     let trendsYear = new Date().getFullYear();
     let stockGroupMode = 'monthly';
     let stockAccountFilter = 'all';
@@ -2965,8 +2968,8 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         document.getElementById('tx-list-next-month').addEventListener('click', () => { selectedDate.setMonth(selectedDate.getMonth() + 1); txPageSize = PAGE_SIZE; assetHistoryPageSize = PAGE_SIZE; render(); });
         document.getElementById('tx-period-monthly-btn').addEventListener('click', () => setTxPeriodMode('monthly'));
         document.getElementById('tx-period-annual-btn').addEventListener('click', () => setTxPeriodMode('annual'));
-        document.getElementById('tx-annual-prev-year').addEventListener('click', () => { selectedDate.setFullYear(selectedDate.getFullYear() - 1); renderTxAnnualView(); });
-        document.getElementById('tx-annual-next-year').addEventListener('click', () => { selectedDate.setFullYear(selectedDate.getFullYear() + 1); renderTxAnnualView(); });
+        document.getElementById('tx-annual-prev-year').addEventListener('click', () => { selectedDate.setFullYear(selectedDate.getFullYear() - 1); annualCategoryDetailFilter = null; annualCategoryMonthFilter = null; annualCategoryPageSize = PAGE_SIZE; renderTxAnnualView(); });
+        document.getElementById('tx-annual-next-year').addEventListener('click', () => { selectedDate.setFullYear(selectedDate.getFullYear() + 1); annualCategoryDetailFilter = null; annualCategoryMonthFilter = null; annualCategoryPageSize = PAGE_SIZE; renderTxAnnualView(); });
         document.getElementById('dash-summary-prev').addEventListener('click', () => { summarySelectDate.setMonth(summarySelectDate.getMonth() - 1); renderDashboardSummaryCard(); });
         document.getElementById('dash-summary-next').addEventListener('click', () => { summarySelectDate.setMonth(summarySelectDate.getMonth() + 1); renderDashboardSummaryCard(); });
         document.getElementById('income-cum-prev').addEventListener('click', () => { incomeCumDate.setMonth(incomeCumDate.getMonth() - 1); renderIncomeCumulativeCard(); });
@@ -3502,6 +3505,311 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         return `${val.toLocaleString()}`;
     }
 
+    function renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat) {
+        const catTotalEl = document.getElementById('tx-annual-cat-total');
+        const catContainer = document.getElementById('tx-annual-category-view');
+        if (!catContainer) return;
+
+        // 선택된 카테고리가 해당 연도에 더 이상 없으면 전체 보기로 복귀
+        if (annualCategoryDetailFilter && !byCat[annualCategoryDetailFilter]) {
+            annualCategoryDetailFilter = null;
+            annualCategoryMonthFilter = null;
+            annualCategoryPageSize = PAGE_SIZE;
+        }
+
+        if (!annualCategoryDetailFilter) {
+            if (catTotalEl) catTotalEl.textContent = `총 ${totalExpense.toLocaleString()}원`;
+            const entries = Object.entries(byCat).sort((a, b) => b[1].total - a[1].total);
+            if (entries.length === 0) {
+                catContainer.innerHTML = `<div class="py-8 text-center text-slate-400 text-xs">${year}년 지출 내역이 없습니다.</div>`;
+                return;
+            }
+            const maxTotal = entries[0][1].total;
+            catContainer.innerHTML = entries.map(([cat, data], i) => {
+                const pct = totalExpense > 0 ? (data.total / totalExpense) * 100 : 0;
+                const barPct = maxTotal > 0 ? (data.total / maxTotal) * 100 : 0;
+                const color = TREEMAP_COLORS[i % TREEMAP_COLORS.length];
+                const safeCat = escapeCategoryHtml(cat);
+
+                const prevTotal = prevByCat[cat] || 0;
+                let compareHtml;
+                if (prevTotal > 0) {
+                    const diffWon = data.total - prevTotal;
+                    const diffPct = (diffWon / prevTotal) * 100;
+                    const diffColor = diffWon >= 0 ? 'text-rose-500' : 'text-sky-500';
+                    const sign = diffWon >= 0 ? '+' : '';
+                    compareHtml = `<span class="${diffColor} font-medium">전년대비 ${sign}${diffPct.toFixed(1)}% (${sign}${diffWon.toLocaleString()}원)</span>`;
+                } else if (prevExpense > 0) {
+                    compareHtml = `<span class="text-slate-400">전년엔 지출 없음</span>`;
+                } else {
+                    compareHtml = `<span class="text-slate-400">전년 데이터 없음</span>`;
+                }
+
+                return `
+                    <div class="bg-slate-50/60 hover:bg-slate-100 active:bg-slate-200 rounded-xl p-3 border border-slate-100 cursor-pointer transition" data-annual-cat-card="${safeCat}">
+                        <div class="flex items-center justify-between mb-1.5">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <span class="w-2 h-2 rounded-full shrink-0" style="background:${color}"></span>
+                                <span class="text-xs font-bold text-slate-800 truncate">${safeCat}</span>
+                                <span class="text-[10px] text-slate-400 shrink-0">${data.count}건</span>
+                            </div>
+                            <div class="text-right shrink-0">
+                                <span class="text-xs font-bold text-slate-800">${data.total.toLocaleString()}원</span>
+                                <span class="text-[10px] text-slate-400 ml-1">${pct.toFixed(1)}%</span>
+                            </div>
+                        </div>
+                        <div class="w-full h-1.5 bg-slate-200/70 rounded-full overflow-hidden mb-1.5">
+                            <div class="h-full rounded-full" style="width:${barPct.toFixed(1)}%; background:${color}"></div>
+                        </div>
+                        <div class="flex items-center justify-between text-[10px]">
+                            <span class="text-slate-400">눌러서 상세 보기</span>
+                            <span class="text-right">${compareHtml}</span>
+                        </div>
+                    </div>`;
+            }).join('');
+
+            catContainer.querySelectorAll('[data-annual-cat-card]').forEach(card => {
+                card.addEventListener('click', () => {
+                    annualCategoryDetailFilter = card.dataset.annualCatCard;
+                    annualCategoryMonthFilter = null;
+                    annualCategoryPageSize = PAGE_SIZE;
+                    renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
+                });
+            });
+            return;
+        }
+
+        // ---------- 연간 카테고리 상세 보기 ----------
+        const targetCat = annualCategoryDetailFilter;
+        const safeTargetCat = escapeCategoryHtml(targetCat);
+        const catItems = transactions
+            .filter(t => {
+                if (!t || t.type !== 'expense' || !t.date) return false;
+                const d = new Date(t.date);
+                return !isNaN(d.getTime()) && d.getFullYear() === year && (t.category || '기타지출') === targetCat;
+            })
+            .sort((a, b) => new Date(b.date) - new Date(a.date));
+
+        const catTotal = catItems.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        if (catTotalEl) catTotalEl.textContent = `${catTotal.toLocaleString()}원 · ${catItems.length}건`;
+
+        // 보조 카테고리별 요약
+        const subMap = {};
+        let hasAnySub = false;
+        catItems.forEach(t => {
+            const sub = (t.subCategory || '').trim();
+            if (sub) hasAnySub = true;
+            const key = sub || '미지정';
+            if (!subMap[key]) subMap[key] = { total: 0, count: 0 };
+            subMap[key].total += (Number(t.amount) || 0);
+            subMap[key].count += 1;
+        });
+
+        let subSummaryHtml = '';
+        if (hasAnySub) {
+            const subEntries = Object.entries(subMap).sort((a, b) => b[1].total - a[1].total);
+            const maxSub = subEntries[0][1].total || 1;
+            subSummaryHtml = `
+                <div class="bg-slate-50/60 rounded-xl p-3 border border-slate-100 space-y-2">
+                    <div class="text-[11px] font-bold text-slate-700">보조 카테고리별 요약</div>
+                    ${subEntries.map(([sub, sData], i) => {
+                        const pct = catTotal > 0 ? (sData.total / catTotal) * 100 : 0;
+                        const barPct = (sData.total / maxSub) * 100;
+                        const color = TREEMAP_COLORS[i % TREEMAP_COLORS.length];
+                        return `
+                            <div>
+                                <div class="flex items-center justify-between text-[11px] mb-1">
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${color}"></span>
+                                        <span class="text-slate-700 font-medium truncate">${escapeCategoryHtml(sub)}</span>
+                                        <span class="text-[10px] text-slate-400 shrink-0">${sData.count}건</span>
+                                    </div>
+                                    <div class="shrink-0 text-right">
+                                        <span class="font-bold text-slate-800">${sData.total.toLocaleString()}원</span>
+                                        <span class="text-[10px] text-slate-400 ml-1">${pct.toFixed(1)}%</span>
+                                    </div>
+                                </div>
+                                <div class="w-full h-1 bg-slate-200/70 rounded-full overflow-hidden">
+                                    <div class="h-full rounded-full" style="width:${barPct.toFixed(1)}%; background:${color}"></div>
+                                </div>
+                            </div>`;
+                    }).join('')}
+                </div>`;
+        }
+
+        // 월별 지출 요약 (지출이 있는 달만 미니 바/칩 표시, 클릭 시 해당 월 내역 필터링)
+        const monthTotals = new Array(12).fill(0);
+        const monthCounts = new Array(12).fill(0);
+        catItems.forEach(t => {
+            const m = new Date(t.date).getMonth();
+            monthTotals[m] += (Number(t.amount) || 0);
+            monthCounts[m] += 1;
+        });
+        const activeMonths = [];
+        for (let m = 0; m < 12; m++) {
+            if (monthCounts[m] > 0) activeMonths.push(m);
+        }
+        const maxMonth = activeMonths.reduce((mx, m) => Math.max(mx, monthTotals[m]), 1);
+
+        let monthSummaryHtml = '';
+        if (activeMonths.length > 0) {
+            const monthChips = activeMonths.map(m => {
+                const isSelected = annualCategoryMonthFilter === m;
+                const barPct = (monthTotals[m] / maxMonth) * 100;
+                return `
+                    <button type="button" data-annual-cat-month="${m}" class="text-left rounded-lg p-2 border transition ${isSelected ? 'bg-indigo-50 border-indigo-300 ring-1 ring-indigo-200' : 'bg-white border-slate-100 hover:bg-slate-50'}">
+                        <div class="flex items-center justify-between text-[10px] mb-1">
+                            <span class="font-bold ${isSelected ? 'text-indigo-700' : 'text-slate-700'}">${m + 1}월</span>
+                            <span class="text-slate-400">${monthCounts[m]}건</span>
+                        </div>
+                        <div class="text-[11px] font-bold ${isSelected ? 'text-indigo-700' : 'text-slate-800'} truncate mb-1">${formatCompactKrwAxis(monthTotals[m])}</div>
+                        <div class="w-full h-1 bg-slate-100 rounded-full overflow-hidden">
+                            <div class="h-full rounded-full ${isSelected ? 'bg-indigo-500' : 'bg-rose-400'}" style="width:${barPct.toFixed(1)}%"></div>
+                        </div>
+                    </button>`;
+            }).join('');
+
+            const jumpMonthBtn = annualCategoryMonthFilter !== null
+                ? `<button type="button" id="annual-cat-jump-month-btn" class="text-[10px] text-indigo-600 font-semibold hover:text-indigo-800">${annualCategoryMonthFilter + 1}월 월간 보기로 이동 →</button>`
+                : `<span class="text-[10px] text-slate-400">월을 눌러 필터</span>`;
+
+            monthSummaryHtml = `
+                <div class="bg-slate-50/60 rounded-xl p-3 border border-slate-100 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-700">월별 지출 요약</span>
+                        ${jumpMonthBtn}
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5">${monthChips}</div>
+                </div>`;
+        }
+
+        const filteredItems = annualCategoryMonthFilter !== null
+            ? catItems.filter(t => new Date(t.date).getMonth() === annualCategoryMonthFilter)
+            : catItems;
+
+        const visibleItems = filteredItems.slice(0, annualCategoryPageSize);
+        const remaining = filteredItems.length - visibleItems.length;
+
+        const rowsHtml = visibleItems.map(t => {
+            const payerBadgeColor = t.payer === '슈' ? 'bg-blue-100 text-blue-700' : (t.payer === '깽' ? 'bg-rose-100 text-rose-700' : 'bg-purple-100 text-purple-700');
+            const categoryDisplay = t.subCategory ? `${t.category} > ${t.subCategory}` : t.category;
+            return `
+                <div class="py-2.5 flex items-start justify-between gap-2 hover:bg-slate-50/80 px-2 rounded-lg transition">
+                    <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                        <div class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 bg-rose-50 text-rose-500">${escapeCategoryHtml((t.category || '기타').slice(0, 2))}</div>
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="text-xs font-medium text-slate-800">${escapeCategoryHtml(t.memo || '')}</span>
+                                <span class="text-[9px] px-1.5 py-0.2 rounded-full font-semibold shrink-0 ${payerBadgeColor}">${escapeCategoryHtml(t.payer || '')}</span>
+                            </div>
+                            <div class="text-[10px] text-slate-400 mt-0.5">${escapeCategoryHtml(t.date || '')} · ${escapeCategoryHtml(categoryDisplay)}</div>
+                        </div>
+                    </div>
+                    <div class="flex flex-col items-end gap-1 shrink-0">
+                        <span class="text-xs font-bold whitespace-nowrap text-rose-600">-${(Number(t.amount) || 0).toLocaleString()}원</span>
+                        <div class="flex items-center">
+                            <button type="button" data-annual-edit-tx="${escapeCategoryHtml(t.id)}" class="text-slate-400 hover:text-indigo-500 transition p-1">${PENCIL_SVG}</button>
+                            <button type="button" data-annual-delete-tx="${escapeCategoryHtml(t.id)}" class="text-slate-300 hover:text-rose-500 transition p-1">${TRASH_SVG}</button>
+                        </div>
+                    </div>
+                </div>`;
+        }).join('') || '<div class="py-6 text-center text-slate-400 text-xs">해당 조건의 거래 내역이 없습니다.</div>';
+
+        const moreBtnHtml = remaining > 0
+            ? `<button type="button" id="annual-cat-load-more-btn" class="w-full mt-2 py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl border border-slate-200 transition">더보기 (${remaining}건 남음)</button>`
+            : '';
+
+        const listHeaderLabel = annualCategoryMonthFilter !== null
+            ? `${annualCategoryMonthFilter + 1}월 내역 (${filteredItems.length}건)`
+            : `전체 내역 (${filteredItems.length}건)`;
+
+        catContainer.innerHTML = `
+            <div class="flex items-center justify-between bg-slate-50 rounded-xl px-3 py-2 border border-slate-100 gap-2">
+                <div class="min-w-0">
+                    <div class="text-xs font-bold text-slate-800 truncate">📁 ${safeTargetCat} 연간 내역</div>
+                    <div class="text-[10px] text-slate-500">${catTotal.toLocaleString()}원 · ${catItems.length}건</div>
+                </div>
+                <button type="button" id="annual-cat-back-btn" class="text-[11px] text-indigo-600 font-semibold hover:text-indigo-800 shrink-0">← 전체 카테고리</button>
+            </div>
+            ${subSummaryHtml}
+            ${monthSummaryHtml}
+            <div>
+                <div class="flex items-center justify-between px-1 mb-1">
+                    <span class="text-[11px] font-bold text-slate-700">${listHeaderLabel}</span>
+                    ${annualCategoryMonthFilter !== null ? '<button type="button" id="annual-cat-clear-month-btn" class="text-[10px] text-slate-400 hover:text-slate-600">필터 해제</button>' : ''}
+                </div>
+                <div class="divide-y divide-slate-100">${rowsHtml}</div>
+                ${moreBtnHtml}
+            </div>`;
+
+        const backBtn = document.getElementById('annual-cat-back-btn');
+        if (backBtn) {
+            backBtn.addEventListener('click', () => {
+                annualCategoryDetailFilter = null;
+                annualCategoryMonthFilter = null;
+                annualCategoryPageSize = PAGE_SIZE;
+                renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
+            });
+        }
+
+        catContainer.querySelectorAll('[data-annual-cat-month]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const m = parseInt(btn.dataset.annualCatMonth, 10);
+                annualCategoryMonthFilter = (annualCategoryMonthFilter === m) ? null : m;
+                annualCategoryPageSize = PAGE_SIZE;
+                renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
+            });
+        });
+
+        const clearMonthBtn = document.getElementById('annual-cat-clear-month-btn');
+        if (clearMonthBtn) {
+            clearMonthBtn.addEventListener('click', () => {
+                annualCategoryMonthFilter = null;
+                annualCategoryPageSize = PAGE_SIZE;
+                renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
+            });
+        }
+
+        const jumpMonthBtnEl = document.getElementById('annual-cat-jump-month-btn');
+        if (jumpMonthBtnEl) {
+            jumpMonthBtnEl.addEventListener('click', () => {
+                selectedDate = new Date(year, annualCategoryMonthFilter, 1);
+                categoryDetailFilter = targetCat;
+                activeFilter = 'category';
+                txPageSize = PAGE_SIZE;
+                setTxPeriodMode('monthly');
+            });
+        }
+
+        const loadMoreBtn = document.getElementById('annual-cat-load-more-btn');
+        if (loadMoreBtn) {
+            loadMoreBtn.addEventListener('click', () => {
+                annualCategoryPageSize += PAGE_SIZE;
+                renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
+            });
+        }
+
+        catContainer.querySelectorAll('[data-annual-edit-tx]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const txId = btn.dataset.annualEditTx;
+                const tx = transactions.find(x => String(x.id) === String(txId));
+                if (tx && tx.date) {
+                    const d = new Date(tx.date);
+                    if (!isNaN(d.getTime())) selectedDate = new Date(d.getFullYear(), d.getMonth(), 1);
+                }
+                setTxPeriodMode('monthly');
+                startEditTransaction(txId);
+            });
+        });
+
+        catContainer.querySelectorAll('[data-annual-delete-tx]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const txId = btn.dataset.annualDeleteTx;
+                showAppConfirm('이 거래 내역을 삭제하시겠습니까?', () => deleteTransaction(txId));
+            });
+        });
+    }
+
     function renderTxAnnualView() {
         const year = selectedDate.getFullYear();
         const prevYear = year - 1;
@@ -3644,57 +3952,8 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             });
         }
 
-        // 연간 카테고리별 지출 비중
-        const catTotalEl = document.getElementById('tx-annual-cat-total');
-        if (catTotalEl) catTotalEl.textContent = `총 ${totalExpense.toLocaleString()}원`;
-        const catContainer = document.getElementById('tx-annual-category-view');
-        if (catContainer) {
-            const entries = Object.entries(byCat).sort((a, b) => b[1].total - a[1].total);
-            if (entries.length === 0) {
-                catContainer.innerHTML = `<div class="py-8 text-center text-slate-400 text-xs">${year}년 지출 내역이 없습니다.</div>`;
-            } else {
-                const maxTotal = entries[0][1].total;
-                catContainer.innerHTML = entries.map(([cat, data], i) => {
-                    const pct = totalExpense > 0 ? (data.total / totalExpense) * 100 : 0;
-                    const barPct = maxTotal > 0 ? (data.total / maxTotal) * 100 : 0;
-                    const color = TREEMAP_COLORS[i % TREEMAP_COLORS.length];
-                    const safeCat = escapeCategoryHtml(cat);
-
-                    const prevTotal = prevByCat[cat] || 0;
-                    let compareHtml;
-                    if (prevTotal > 0) {
-                        const diffWon = data.total - prevTotal;
-                        const diffPct = (diffWon / prevTotal) * 100;
-                        const diffColor = diffWon >= 0 ? 'text-rose-500' : 'text-sky-500';
-                        const sign = diffWon >= 0 ? '+' : '';
-                        compareHtml = `<span class="${diffColor} font-medium">전년대비 ${sign}${diffPct.toFixed(1)}% (${sign}${diffWon.toLocaleString()}원)</span>`;
-                    } else if (prevExpense > 0) {
-                        compareHtml = `<span class="text-slate-400">전년엔 지출 없음</span>`;
-                    } else {
-                        compareHtml = `<span class="text-slate-400">전년 데이터 없음</span>`;
-                    }
-
-                    return `
-                        <div class="bg-slate-50/60 rounded-xl p-3 border border-slate-100">
-                            <div class="flex items-center justify-between mb-1.5">
-                                <div class="flex items-center gap-1.5 min-w-0">
-                                    <span class="w-2 h-2 rounded-full shrink-0" style="background:${color}"></span>
-                                    <span class="text-xs font-bold text-slate-800 truncate">${safeCat}</span>
-                                    <span class="text-[10px] text-slate-400 shrink-0">${data.count}건</span>
-                                </div>
-                                <div class="text-right shrink-0">
-                                    <span class="text-xs font-bold text-slate-800">${data.total.toLocaleString()}원</span>
-                                    <span class="text-[10px] text-slate-400 ml-1">${pct.toFixed(1)}%</span>
-                                </div>
-                            </div>
-                            <div class="w-full h-1.5 bg-slate-200/70 rounded-full overflow-hidden mb-1.5">
-                                <div class="h-full rounded-full" style="width:${barPct.toFixed(1)}%; background:${color}"></div>
-                            </div>
-                            <div class="text-[10px] text-right">${compareHtml}</div>
-                        </div>`;
-                }).join('');
-            }
-        }
+        // 연간 카테고리별 지출 비중 및 상세 보기
+        renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
 
         // 월별 결산 요약 리스트 (탭하면 해당 월의 월간 보기로 이동)
         const monthListEl = document.getElementById('tx-annual-month-list');
