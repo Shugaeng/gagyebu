@@ -996,7 +996,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.0'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.1'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -3862,15 +3862,48 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             const total = dataArr.reduce((sum, v) => sum + v, 0);
             const cx = (chartArea.left + chartArea.right) / 2;
             const cy = (chartArea.top + chartArea.bottom) / 2;
+            const meta = (chart.config.options && chart.config.options.donutCenterMeta) || {};
+            const hasEval = meta.evalTotal !== null && meta.evalTotal !== undefined;
+            const evalLabel = meta.evalLabel || '현재 평가금';
+
             ctx.save();
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = '10px Pretendard, sans-serif';
-            ctx.fillText('누적 매매 금액', cx, cy - 11);
-            ctx.fillStyle = '#1e293b';
-            ctx.font = 'bold 15px Pretendard, sans-serif';
-            ctx.fillText(`${Math.round(total).toLocaleString()}원`, cx, cy + 8);
+
+            if (hasEval) {
+                const hasRet = meta.returnPct !== null && meta.returnPct !== undefined && !isNaN(meta.returnPct);
+                const topShift = hasRet ? -25 : -19;
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '9.5px Pretendard, sans-serif';
+                ctx.fillText('누적 매매 금액', cx, cy + topShift);
+
+                ctx.fillStyle = '#1e293b';
+                ctx.font = 'bold 13.5px Pretendard, sans-serif';
+                ctx.fillText(`${Math.round(total).toLocaleString()}원`, cx, cy + topShift + 16);
+
+                ctx.fillStyle = '#64748b';
+                ctx.font = '9.5px Pretendard, sans-serif';
+                ctx.fillText(`${evalLabel} ${Math.round(meta.evalTotal).toLocaleString()}원`, cx, cy + topShift + 33);
+
+                if (hasRet) {
+                    const ret = Number(meta.returnPct);
+                    ctx.fillStyle = ret >= 0 ? '#f43f5e' : '#0ea5e9';
+                    ctx.font = 'bold 10.5px Pretendard, sans-serif';
+                    ctx.fillText(`${ret >= 0 ? '+' : ''}${ret.toFixed(2)}%`, cx, cy + topShift + 48);
+                }
+            } else {
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '9.5px Pretendard, sans-serif';
+                ctx.fillText('누적 매매 금액', cx, cy - 16);
+
+                ctx.fillStyle = '#1e293b';
+                ctx.font = 'bold 13.5px Pretendard, sans-serif';
+                ctx.fillText(`${Math.round(total).toLocaleString()}원`, cx, cy);
+
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '9.5px Pretendard, sans-serif';
+                ctx.fillText(`${evalLabel} -`, cx, cy + 16);
+            }
             ctx.restore();
         }
     };
@@ -3878,6 +3911,74 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     function getFilteredStocksByAccount() {
         if (stockAccountFilter === 'all') return stocks;
         return stocks.filter(s => (s.account || '연금저축') === stockAccountFilter);
+    }
+
+    function computeScopedValuation(y, m, cutoffStr) {
+        const now = new Date();
+        const isCurrentOrFuture = (y > now.getFullYear()) || (y === now.getFullYear() && m >= (now.getMonth() + 1));
+        const targetAssetTypes = stockAccountFilter === 'all'
+            ? getInvestmentAssetTypesForAllocator()
+            : [stockAccountAssetType[stockAccountFilter] || stockAccountFilter];
+
+        if (isCurrentOrFuture) {
+            const todayStr = dateToLocalStr(now);
+            const snapshotNow = getAssetSnapshotAsOf(now);
+            const snapMap = {};
+            snapshotNow.forEach(a => {
+                if (targetAssetTypes.indexOf(a.type) !== -1) {
+                    snapMap[a.type + '||' + a.name] = a.amount;
+                }
+            });
+
+            const pairs = new Set();
+            getFilteredStocksByAccount().forEach(s => {
+                if (s.item && s.date && s.date <= todayStr) {
+                    pairs.add((s.account || '연금저축') + '||' + s.item);
+                }
+            });
+
+            let totalEval = 0;
+            let matchedAny = false;
+            const fxRate = (liveQuoteMeta && liveQuoteMeta.fxRate && liveQuoteMeta.fxRate > 0) ? liveQuoteMeta.fxRate : 1340;
+
+            pairs.forEach(key => {
+                const [account, item] = key.split('||');
+                const { qty } = computeHoldingAsOf(account, item, todayStr);
+                if (qty <= 0) return;
+
+                const q = getLiveQuoteForName(item);
+                if (q && q.price != null && !isNaN(Number(q.price))) {
+                    const isUsd = String(q.currency || '').toUpperCase() === 'USD';
+                    totalEval += Math.round(qty * Number(q.price) * (isUsd ? fxRate : 1));
+                    matchedAny = true;
+                    return;
+                }
+                const assetType = stockAccountAssetType[account] || account;
+                const snapKey = assetType + '||' + item;
+                if (snapMap[snapKey] !== undefined && snapMap[snapKey] > 0) {
+                    totalEval += snapMap[snapKey];
+                    matchedAny = true;
+                }
+            });
+
+            if (!matchedAny) {
+                const snapSum = Object.values(snapMap).reduce((s, v) => s + v, 0);
+                if (snapSum > 0) {
+                    totalEval = snapSum;
+                    matchedAny = true;
+                }
+            }
+            return { evalLabel: '현재 평가금', evalTotal: matchedAny ? totalEval : null };
+        }
+
+        // 과거 월 조회: 해당 월말 자산기록 스냅샷 기준 평가금
+        const monthEndSnapshot = getAssetSnapshotAsOf(new Date(y, m, 0))
+            .filter(a => targetAssetTypes.indexOf(a.type) !== -1 && a.amount > 0);
+        if (monthEndSnapshot.length === 0) {
+            return { evalLabel: '평가금', evalTotal: null };
+        }
+        const sum = monthEndSnapshot.reduce((s, a) => s + a.amount, 0);
+        return { evalLabel: '평가금', evalTotal: sum > 0 ? sum : null };
     }
 
     function renderStockWeightChart() {
@@ -3906,10 +4007,21 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         }
         canvas.style.display = 'block';
         emptyEl.classList.add('hidden');
+
+        const totalBasis = data.reduce((s, v) => s + v, 0);
+        const { evalLabel, evalTotal } = computeScopedValuation(y, m, cutoffStr);
+        const returnPct = (evalTotal !== null && totalBasis > 0) ? ((evalTotal - totalBasis) / totalBasis) * 100 : null;
+
         stockWeightChartInstance = new Chart(canvas.getContext('2d'), {
             type: 'doughnut',
             data: { labels, datasets: [{ data, backgroundColor: ['#6366f1', '#f43f5e', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4', '#ec4899'], borderWidth: 2, borderColor: '#ffffff' }] },
-            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } }, cutout: '65%' },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
+                cutout: '65%',
+                donutCenterMeta: { evalLabel, evalTotal, returnPct }
+            },
             plugins: [donutPercentLabelPlugin, donutCenterTotalPlugin]
         });
     }
