@@ -772,8 +772,8 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-100 space-y-3">
             <h3 class="text-xs font-bold text-slate-800 flex items-center space-x-1.5"><i data-lucide="list-plus" class="w-4 h-4 text-indigo-500"></i><span>주식 종목 관리 (매매일지용)</span></h3>
             <form id="stock-item-form" class="flex gap-2">
-                <input type="text" id="new-stock-item-name" placeholder="종목명 입력 (예: 애플, 테슬라)" required class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs h-[36px] focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium px-4 py-2 rounded-xl h-[36px] transition">종목 추가</button>
+                <input type="text" id="new-stock-item-name" placeholder="종목명 입력 (예: 애플, 테슬라)" required class="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs h-[36px] focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <button type="submit" class="whitespace-nowrap shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium px-4 py-2 rounded-xl h-[36px] flex items-center justify-center transition">종목 추가</button>
             </form>
             <div id="stock-items-container" class="flex flex-wrap gap-1.5 pt-2"></div>
         </div>
@@ -855,8 +855,8 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             <div id="stock-account-mgmt-content" class="hidden space-y-3 mt-3">
                 <p class="text-[11px] text-slate-400 leading-relaxed">배우자 명의로 새 연금저축/ISA/IRP를 개설했다면 여기서 계좌를 추가하세요. 새 계좌는 자산기록에서도 별도 카드로 완전히 분리돼서 보여요 (같은 종목을 사도 기존 계좌와 섞이지 않아요).</p>
                 <form id="stock-account-form" class="flex gap-2">
-                    <input type="text" id="new-stock-account-name" placeholder="계좌명 입력 (예: 연금저축(배우자))" required class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs h-[36px] focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium px-4 py-2 rounded-xl h-[36px] transition">계좌 추가</button>
+                    <input type="text" id="new-stock-account-name" placeholder="계좌명 입력 (예: 연금저축(배우자))" required class="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs h-[36px] focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <button type="submit" class="whitespace-nowrap shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium px-4 py-2 rounded-xl h-[36px] flex items-center justify-center transition">계좌 추가</button>
                 </form>
                 <div id="stock-accounts-container" class="flex flex-wrap gap-1.5 pt-1"></div>
             </div>
@@ -872,15 +872,15 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
                 <div class="space-y-2">
                     <div class="text-[11px] font-semibold text-slate-500">지출 카테고리</div>
                     <form id="expense-category-form" class="flex gap-2">
-                        <input type="text" id="new-expense-category-name" placeholder="새 지출 카테고리명" required class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs h-[36px] focus:outline-none focus:ring-2 focus:ring-rose-500">
-                        <button type="submit" class="bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium px-4 py-2 rounded-xl h-[36px] transition">추가</button>
+                        <input type="text" id="new-expense-category-name" placeholder="새 지출 카테고리명" required class="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs h-[36px] focus:outline-none focus:ring-2 focus:ring-rose-500">
+                        <button type="submit" class="whitespace-nowrap shrink-0 bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium px-4 py-2 rounded-xl h-[36px] flex items-center justify-center transition">추가</button>
                     </form>
                     <div id="expense-categories-container" class="space-y-2 pt-1"></div>
                 </div>
                 <div class="space-y-2 pt-3 border-t border-slate-100">
                     <div class="text-[11px] font-semibold text-slate-500">수입 카테고리</div>
                     <form id="income-category-form" class="flex gap-2">
-                        <input type="text" id="new-income-category-name" placeholder="새 수입 카테고리명" required class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs h-[36px] focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <input type="text" id="new-income-category-name" placeholder="새 수입 카테고리명" required class="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs h-[36px] focus:outline-none focus:ring-2 focus:ring-emerald-500">
                         <button type="submit" class="bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium px-4 py-2 rounded-xl h-[36px] transition">추가</button>
                     </form>
                     <div id="income-categories-container" class="flex flex-wrap gap-1.5 pt-1"></div>
@@ -1095,7 +1095,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.10'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.11'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
