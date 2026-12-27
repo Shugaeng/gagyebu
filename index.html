@@ -568,7 +568,15 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         <div class="bg-slate-900 text-white rounded-3xl p-5 shadow-sm">
             <span class="text-[11px] text-slate-400 font-medium">누적 매매 현황 (<span id="stock-total-scope">전체 계좌</span>)</span>
             <div id="stock-total-net" class="text-2xl font-extrabold mt-1 text-emerald-400">0원</div>
-            <div class="grid grid-cols-2 gap-4 mt-4 pt-3 border-t border-slate-800 text-[11px]">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 mt-2 text-[11px]">
+                <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+                    <span class="text-slate-400 shrink-0">현재 평가금</span>
+                    <span id="stock-total-eval" class="text-xs font-bold text-slate-100 whitespace-nowrap">0원</span>
+                    <span id="stock-total-pnl" class="text-[11px] font-semibold text-slate-400 whitespace-nowrap"></span>
+                </div>
+                <span id="stock-total-eval-meta" class="text-[10px] text-slate-500 shrink-0">최근 시세 기준</span>
+            </div>
+            <div class="grid grid-cols-2 gap-4 mt-3.5 pt-3 border-t border-slate-800 text-[11px]">
                 <div><span class="text-slate-400 block mb-0.5">누적 매수 총액</span><span id="stock-total-buy" class="text-xs font-semibold text-indigo-300">0원</span></div>
                 <div><span class="text-slate-400 block mb-0.5">누적 매도 총액</span><span id="stock-total-sell" class="text-xs font-semibold text-rose-400">0원</span></div>
             </div>
@@ -1087,7 +1095,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.9'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.10'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -5411,9 +5419,42 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
 
         let totalBuy = 0, totalSell = 0;
         scopedStocks.forEach(s => { if (s.type === '매수') totalBuy += s.amount; else if (s.type === '매도') totalSell += s.amount; });
+        const netInvestTotal = totalBuy - totalSell;
         document.getElementById('stock-total-buy').textContent = `${totalBuy.toLocaleString()}원`;
         document.getElementById('stock-total-sell').textContent = `${totalSell.toLocaleString()}원`;
-        document.getElementById('stock-total-net').textContent = `${(totalBuy - totalSell).toLocaleString()}원`;
+        document.getElementById('stock-total-net').textContent = `${netInvestTotal.toLocaleString()}원`;
+
+        const evalEl = document.getElementById('stock-total-eval');
+        const pnlEl = document.getElementById('stock-total-pnl');
+        const evalMetaEl = document.getElementById('stock-total-eval-meta');
+        if (evalEl && pnlEl && evalMetaEl) {
+            const nowRef = new Date();
+            const todayRefStr = dateToLocalStr(nowRef);
+            const hasLiveQuotes = Object.keys(liveQuotes || {}).length > 0;
+            const evalInfo = computeScopedValuation(nowRef.getFullYear(), nowRef.getMonth() + 1, todayRefStr);
+
+            if (evalInfo && evalInfo.evalTotal !== null) {
+                const evalAmount = Math.round(evalInfo.evalTotal);
+                evalEl.textContent = `${evalAmount.toLocaleString()}원`;
+
+                const pnl = evalAmount - netInvestTotal;
+                const pnlPct = netInvestTotal > 0 ? (pnl / netInvestTotal) * 100 : null;
+                const sign = pnl > 0 ? '+' : '';
+                const pctText = pnlPct !== null ? ` (${sign}${pnlPct.toFixed(2)}%)` : '';
+                pnlEl.textContent = `${sign}${pnl.toLocaleString()}원${pctText}`;
+                pnlEl.className = `text-[11px] font-semibold whitespace-nowrap ${pnl > 0 ? 'text-rose-400' : (pnl < 0 ? 'text-sky-400' : 'text-slate-400')}`;
+
+                const updatedAt = (liveQuoteMeta && liveQuoteMeta.updatedAt) ? String(liveQuoteMeta.updatedAt) : '';
+                evalMetaEl.textContent = hasLiveQuotes ? '최근 시세 기준' : '자산기록 기준';
+                evalMetaEl.title = updatedAt ? `시세 갱신: ${updatedAt}` : '';
+            } else {
+                evalEl.textContent = `${netInvestTotal.toLocaleString()}원`;
+                pnlEl.textContent = '';
+                pnlEl.className = 'text-[11px] font-semibold text-slate-400 whitespace-nowrap';
+                evalMetaEl.textContent = '매수 원가 기준';
+                evalMetaEl.title = '';
+            }
+        }
 
         if (stockGroupMode === 'yearly') {
             const groups = {};
