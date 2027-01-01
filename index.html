@@ -1095,7 +1095,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     // 기본 자산구분 10개의 표시 순서. 설정 탭에서 새 계좌를 추가하면 그 계좌와 같은 이름의 자산구분이
     // '연금저축' 바로 뒤에 끼워져서 투자자산들끼리 묶여 보인다 (getAssetTypeOrder 참고).
     const BASE_ASSET_TYPES = ['부동산', '보증금', '예금/파킹통장', '주식(ISA)', '주식(IRP)', '연금저축', '이자', '배당금', '현금', '대출/부채'];
-    const APP_VERSION = 'v3.9.11'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
+    const APP_VERSION = 'v3.9.12'; // 기능 추가/수정할 때마다 여기 숫자만 올려주면 상단 헤더에 반영됨
     const STORAGE_KEYS = {
         transactions: 'cl_transactions', assets: 'cl_assets', stocks: 'cl_stocks',
         stockItems: 'cl_stockItems', settings: 'cl_settings', currentUser: 'cl_currentUser',
@@ -1125,6 +1125,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
     let txAnnualChartInstance = null;
     let annualCategoryDetailFilter = null;
     let annualCategoryMonthFilter = null;
+    let annualCategorySubFilter = null;
     let annualCategoryPageSize = 20;
     let trendsYear = new Date().getFullYear();
     let stockGroupMode = 'monthly';
@@ -3236,8 +3237,8 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         document.getElementById('tx-list-next-month').addEventListener('click', () => { selectedDate.setMonth(selectedDate.getMonth() + 1); txPageSize = PAGE_SIZE; assetHistoryPageSize = PAGE_SIZE; render(); });
         document.getElementById('tx-period-monthly-btn').addEventListener('click', () => setTxPeriodMode('monthly'));
         document.getElementById('tx-period-annual-btn').addEventListener('click', () => setTxPeriodMode('annual'));
-        document.getElementById('tx-annual-prev-year').addEventListener('click', () => { selectedDate.setFullYear(selectedDate.getFullYear() - 1); annualCategoryDetailFilter = null; annualCategoryMonthFilter = null; annualCategoryPageSize = PAGE_SIZE; renderTxAnnualView(); });
-        document.getElementById('tx-annual-next-year').addEventListener('click', () => { selectedDate.setFullYear(selectedDate.getFullYear() + 1); annualCategoryDetailFilter = null; annualCategoryMonthFilter = null; annualCategoryPageSize = PAGE_SIZE; renderTxAnnualView(); });
+        document.getElementById('tx-annual-prev-year').addEventListener('click', () => { selectedDate.setFullYear(selectedDate.getFullYear() - 1); annualCategoryDetailFilter = null; annualCategoryMonthFilter = null; annualCategorySubFilter = null; annualCategoryPageSize = PAGE_SIZE; renderTxAnnualView(); });
+        document.getElementById('tx-annual-next-year').addEventListener('click', () => { selectedDate.setFullYear(selectedDate.getFullYear() + 1); annualCategoryDetailFilter = null; annualCategoryMonthFilter = null; annualCategorySubFilter = null; annualCategoryPageSize = PAGE_SIZE; renderTxAnnualView(); });
         document.getElementById('dash-summary-prev').addEventListener('click', () => { summarySelectDate.setMonth(summarySelectDate.getMonth() - 1); renderDashboardSummaryCard(); });
         document.getElementById('dash-summary-next').addEventListener('click', () => { summarySelectDate.setMonth(summarySelectDate.getMonth() + 1); renderDashboardSummaryCard(); });
         document.getElementById('income-cum-prev').addEventListener('click', () => { incomeCumDate.setMonth(incomeCumDate.getMonth() - 1); renderIncomeCumulativeCard(); });
@@ -3782,6 +3783,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         if (annualCategoryDetailFilter && !byCat[annualCategoryDetailFilter]) {
             annualCategoryDetailFilter = null;
             annualCategoryMonthFilter = null;
+            annualCategorySubFilter = null;
             annualCategoryPageSize = PAGE_SIZE;
         }
 
@@ -3840,6 +3842,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
                 card.addEventListener('click', () => {
                     annualCategoryDetailFilter = card.dataset.annualCatCard;
                     annualCategoryMonthFilter = null;
+                    annualCategorySubFilter = null;
                     annualCategoryPageSize = PAGE_SIZE;
                     renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
                 });
@@ -3877,30 +3880,38 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
         if (hasAnySub) {
             const subEntries = Object.entries(subMap).sort((a, b) => b[1].total - a[1].total);
             const maxSub = subEntries[0][1].total || 1;
+            const subHeaderRight = annualCategorySubFilter !== null
+                ? `<button type="button" id="annual-cat-clear-sub-btn" class="text-[10px] text-indigo-600 font-semibold hover:text-indigo-800">전체 보기</button>`
+                : `<span class="text-[10px] text-slate-400">눌러서 필터</span>`;
             subSummaryHtml = `
-                <div class="bg-slate-50/60 rounded-xl p-3 border border-slate-100 space-y-2">
-                    <div class="text-[11px] font-bold text-slate-700">보조 카테고리별 요약</div>
+                <div class="bg-slate-50/60 rounded-xl p-3 border border-slate-100 space-y-1.5">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-[11px] font-bold text-slate-700">보조 카테고리별 요약</span>
+                        ${subHeaderRight}
+                    </div>
                     ${subEntries.map(([sub, sData], i) => {
                         const pct = catTotal > 0 ? (sData.total / catTotal) * 100 : 0;
                         const barPct = (sData.total / maxSub) * 100;
                         const color = TREEMAP_COLORS[i % TREEMAP_COLORS.length];
+                        const isSubSelected = annualCategorySubFilter === sub;
+                        const safeSub = escapeCategoryHtml(sub);
                         return `
-                            <div>
+                            <button type="button" data-annual-cat-sub="${safeSub}" class="w-full text-left rounded-lg p-2 border cursor-pointer transition ${isSubSelected ? 'bg-indigo-50 border-indigo-300 ring-1 ring-indigo-200' : 'bg-white/70 border-transparent hover:bg-white hover:border-slate-200 active:bg-slate-100'}">
                                 <div class="flex items-center justify-between text-[11px] mb-1">
                                     <div class="flex items-center gap-1.5 min-w-0">
                                         <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${color}"></span>
-                                        <span class="text-slate-700 font-medium truncate">${escapeCategoryHtml(sub)}</span>
+                                        <span class="${isSubSelected ? 'text-indigo-700 font-bold' : 'text-slate-700 font-medium'} truncate">${safeSub}</span>
                                         <span class="text-[10px] text-slate-400 shrink-0">${sData.count}건</span>
                                     </div>
                                     <div class="shrink-0 text-right">
-                                        <span class="font-bold text-slate-800">${sData.total.toLocaleString()}원</span>
+                                        <span class="font-bold ${isSubSelected ? 'text-indigo-700' : 'text-slate-800'}">${sData.total.toLocaleString()}원</span>
                                         <span class="text-[10px] text-slate-400 ml-1">${pct.toFixed(1)}%</span>
                                     </div>
                                 </div>
                                 <div class="w-full h-1 bg-slate-200/70 rounded-full overflow-hidden">
                                     <div class="h-full rounded-full" style="width:${barPct.toFixed(1)}%; background:${color}"></div>
                                 </div>
-                            </div>`;
+                            </button>`;
                     }).join('')}
                 </div>`;
         }
@@ -3951,9 +3962,14 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
                 </div>`;
         }
 
-        const filteredItems = annualCategoryMonthFilter !== null
-            ? catItems.filter(t => new Date(t.date).getMonth() === annualCategoryMonthFilter)
-            : catItems;
+        const filteredItems = catItems.filter(t => {
+            if (annualCategoryMonthFilter !== null && new Date(t.date).getMonth() !== annualCategoryMonthFilter) return false;
+            if (annualCategorySubFilter !== null) {
+                const subKey = (t.subCategory || '').trim() || '미지정';
+                if (subKey !== annualCategorySubFilter) return false;
+            }
+            return true;
+        });
 
         const visibleItems = filteredItems.slice(0, annualCategoryPageSize);
         const remaining = filteredItems.length - visibleItems.length;
@@ -3987,9 +4003,17 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             ? `<button type="button" id="annual-cat-load-more-btn" class="w-full mt-2 py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl border border-slate-200 transition">더보기 (${remaining}건 남음)</button>`
             : '';
 
-        const listHeaderLabel = annualCategoryMonthFilter !== null
-            ? `${annualCategoryMonthFilter + 1}월 내역 (${filteredItems.length}건)`
-            : `전체 내역 (${filteredItems.length}건)`;
+        const hasAnyFilter = annualCategoryMonthFilter !== null || annualCategorySubFilter !== null;
+        let listHeaderLabel;
+        if (annualCategoryMonthFilter !== null && annualCategorySubFilter !== null) {
+            listHeaderLabel = `${annualCategoryMonthFilter + 1}월 · ${escapeCategoryHtml(annualCategorySubFilter)} · ${filteredItems.length}건`;
+        } else if (annualCategoryMonthFilter !== null) {
+            listHeaderLabel = `${annualCategoryMonthFilter + 1}월 내역 (${filteredItems.length}건)`;
+        } else if (annualCategorySubFilter !== null) {
+            listHeaderLabel = `${escapeCategoryHtml(annualCategorySubFilter)} 필터 적용 · ${filteredItems.length}건`;
+        } else {
+            listHeaderLabel = `전체 내역 (${filteredItems.length}건)`;
+        }
 
         catContainer.innerHTML = `
             <div class="flex items-center justify-between bg-slate-50 rounded-xl px-3 py-2 border border-slate-100 gap-2">
@@ -4004,7 +4028,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             <div>
                 <div class="flex items-center justify-between px-1 mb-1">
                     <span class="text-[11px] font-bold text-slate-700">${listHeaderLabel}</span>
-                    ${annualCategoryMonthFilter !== null ? '<button type="button" id="annual-cat-clear-month-btn" class="text-[10px] text-slate-400 hover:text-slate-600">필터 해제</button>' : ''}
+                    ${hasAnyFilter ? '<button type="button" id="annual-cat-clear-month-btn" class="text-[10px] text-indigo-600 font-semibold hover:text-indigo-800">필터 해제</button>' : ''}
                 </div>
                 <div class="divide-y divide-slate-100">${rowsHtml}</div>
                 ${moreBtnHtml}
@@ -4015,6 +4039,7 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             backBtn.addEventListener('click', () => {
                 annualCategoryDetailFilter = null;
                 annualCategoryMonthFilter = null;
+                annualCategorySubFilter = null;
                 annualCategoryPageSize = PAGE_SIZE;
                 renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
             });
@@ -4029,10 +4054,29 @@ input[type="date"] { appearance:none; -webkit-appearance:none; min-height:36px; 
             });
         });
 
+        catContainer.querySelectorAll('[data-annual-cat-sub]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const sub = btn.dataset.annualCatSub;
+                annualCategorySubFilter = (annualCategorySubFilter === sub) ? null : sub;
+                annualCategoryPageSize = PAGE_SIZE;
+                renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
+            });
+        });
+
+        const clearSubBtn = document.getElementById('annual-cat-clear-sub-btn');
+        if (clearSubBtn) {
+            clearSubBtn.addEventListener('click', () => {
+                annualCategorySubFilter = null;
+                annualCategoryPageSize = PAGE_SIZE;
+                renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
+            });
+        }
+
         const clearMonthBtn = document.getElementById('annual-cat-clear-month-btn');
         if (clearMonthBtn) {
             clearMonthBtn.addEventListener('click', () => {
                 annualCategoryMonthFilter = null;
+                annualCategorySubFilter = null;
                 annualCategoryPageSize = PAGE_SIZE;
                 renderTxAnnualCategorySection(year, totalExpense, prevExpense, byCat, prevByCat);
             });
